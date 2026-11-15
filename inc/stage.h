@@ -13,6 +13,7 @@ typedef struct {
     const void * const *slimes; u16 slime_count;
     const void * const *checkpoints; u16 checkpoint_count;
     const void * const *cannons; u16 cannon_count;
+    const void * const *coins; u16 coin_count;
     const void * const *exits; u16 exit_count;
 } StageDefinition;
 extern const StageDefinition *current_stage;

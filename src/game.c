@@ -6,6 +6,7 @@
 #include "resources_def.h"
 #include "cannon.h"
 #include "checkpoint.h"
+#include "coin.h"
 
 #define PAUSE_TEXT_X 17
 #define PAUSE_TEXT_Y 14
@@ -18,6 +19,8 @@
 #define CREDITS_NAME_X 16
 #define CREDITS_TEXT_Y 12
 #define STAGE_MESSAGE_SECONDS 2
+#define STAGE_TIME_SCORE_PER_SECOND 2
+#define STAGE_TIME_BONUS_TICKS_PER_SECOND 30
 
 static GameState currentState;
 Map *bga;
@@ -63,10 +66,11 @@ static void clear_stage_sprites()
     ENEMY_init();
     PLAYER_clear_sprite();
     CHECKPOINT_clear_sprites();
+    COIN_clear_sprites();
     hud_life_icon_sprite = NULL;
     SPR_reset();
 }
-static void load_stage(u16 id, bool reveal)
+static void load_stage(u16 id)
 {
     const StageDefinition *destination = STAGE_find(id);
     if (destination == NULL || destination->cannon_count > STAGE_MAX_CANNONS) return;
@@ -86,7 +90,6 @@ static void load_stage(u16 id, bool reveal)
     if (currentState != STATE_GAMEOVER)
     {
         SPR_update();
-        if (!reveal) PAL_setPalette(PAL0, palette_black, CPU);
     }
     SYS_doVBlankProcess();
     VDP_setEnable(TRUE);
@@ -98,11 +101,31 @@ static void hold_stage_message(u16 frames)
     while (frames--) SYS_doVBlankProcess();
 }
 
+static void tally_stage_time_bonus(u16 frames_per_second)
+{
+    u16 tick_accumulator = 0;
+
+    // Each tick converts one timer second; keep the same pace on PAL and NTSC.
+    // Gameplay and sprites stay frozen, with only the HUD changing.
+    while (game_time_seconds > 0)
+    {
+        tick_accumulator += STAGE_TIME_BONUS_TICKS_PER_SECOND;
+        if (tick_accumulator >= frames_per_second)
+        {
+            tick_accumulator -= frames_per_second;
+            game_time_seconds--;
+            score += STAGE_TIME_SCORE_PER_SECOND;
+            GAME_update_hud();
+        }
+        SYS_doVBlankProcess();
+    }
+}
+
 static void transition_stage()
 {
     const u16 destination = pending_stage;
     const u16 frames_per_second = SYS_isPAL() ? 50 : 60;
-    const u16 fade_frames = frames_per_second / 2;
+    const bool show_clear = currentState == STATE_PLAYING;
     char level_text[16];
 
     currentState = STATE_STAGE_TRANSITION;
@@ -112,18 +135,20 @@ static void transition_stage()
 
     // Commit the last gameplay frame once, then keep even sprite animations still.
     SPR_update();
-    if (destination > current_stage->id)
+    if (show_clear && destination > current_stage->id)
     {
         // BG_B has no camera scroll; priority keeps the text above the map.
         VDP_drawTextEx(BG_B, "LEVEL CLEAR!", TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), 14, 13, DMA);
+        hold_stage_message(frames_per_second / 2);
+        tally_stage_time_bonus(frames_per_second);
         hold_stage_message(frames_per_second * STAGE_MESSAGE_SECONDS);
     }
-    PAL_fadeOut(0, 15, fade_frames, FALSE);
 
-    // Remove the old scene while black, then show only the destination card.
+    // Cut directly to the destination card, clearing the hardware sprite table.
     VDP_setEnable(FALSE);
     VDP_setWindowOff();
     clear_stage_sprites();
+    SPR_clear();
     VDP_clearPlane(BG_A, TRUE);
     VDP_clearPlane(BG_B, TRUE);
     VDP_setHorizontalScroll(BG_A, 0);
@@ -141,10 +166,9 @@ static void transition_stage()
     VDP_setEnable(TRUE);
     hold_stage_message(frames_per_second * STAGE_MESSAGE_SECONDS);
 
-    // Prepare the destination behind black; no bright frame before the fade-in.
-    load_stage(destination, FALSE);
+    // Reveal the complete destination in one cut after loading with display off.
+    load_stage(destination);
     if (currentState == STATE_GAMEOVER) return;
-    PAL_fadeIn(0, 15, game_palette.data, fade_frames, FALSE);
     // Consume transition button edges before restoring the gameplay handler.
     JOY_setEventHandler(NULL);
     JOY_update();
@@ -168,12 +192,8 @@ static void check_stage_exit()
 
 static void goToGameplay()
 {
-    JOY_setEventHandler(NULL);
-    VDP_clearPlane(BG_A, TRUE);
-    VDP_clearPlane(BG_B, TRUE);
-
-    currentState = STATE_PLAYING;
-    load_stage(STAGE_INITIAL_ID, TRUE);
+    pending_stage = STAGE_INITIAL_ID;
+    transition_stage();
 }
 
 static void title_init()
@@ -225,10 +245,12 @@ static void gameplay_init()
     XGM_setPCM(SFX_WALK_ID, sfx_walk, sizeof(sfx_walk));
     XGM_setPCM(SFX_HURT_ID, sfx_hurt, sizeof(sfx_hurt));
     XGM_setPCM(SFX_CANNON_ID, sfx_cannon, sizeof(sfx_cannon));
+    XGM_setPCM(SFX_COIN_ID, sfx_coin, sizeof(sfx_coin));
 
     PLAYER_init();
     CANNON_init();
     CHECKPOINT_init();
+    COIN_init();
 
     SYS_doVBlankProcess();
 
@@ -262,6 +284,7 @@ void gameplay_update()
     if (is_in_life_screen || currentState != STATE_PLAYING) return;
 
     CHECKPOINT_update();
+    COIN_update();
 
     PLAYER_update_anim();
 
@@ -463,6 +486,7 @@ static void check_room_transition()
             VDP_setVerticalScrollVSync(BG_A, -LEVEL_SCREEN_Y);
             SPR_setPosition(player, player_x - camera_x, player_y + LEVEL_SCREEN_Y);
             CHECKPOINT_update_sprites();
+            COIN_update_sprites();
 
             for(int i = 0; i < MAX_ENEMIES; i++) {
                 if (enemies[i].active) {
@@ -668,6 +692,7 @@ static void respawn_player()
     ENEMY_populate_from_map();
     CANNON_init();
     CHECKPOINT_update_sprites();
+    COIN_update_sprites();
     hud_init();
     GAME_update_hud();
 

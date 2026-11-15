@@ -5,9 +5,11 @@ static const StageDefinition stages[] = {
     {1, 1280, &level_map, &level_tileset,
      player_spawns, COUNT(player_spawns), slime_spawns, COUNT(slime_spawns),
      checkpoint_spawns, COUNT(checkpoint_spawns), cannon_spawns, COUNT(cannon_spawns),
+     coin_spawns, COUNT(coin_spawns),
      stage1_exits, COUNT(stage1_exits)},
     {2, 696, &stage2_map, &level_tileset,
      stage2_players, COUNT(stage2_players), NULL, 0, NULL, 0, NULL, 0,
+     stage2_coins, COUNT(stage2_coins),
      stage2_exits, COUNT(stage2_exits)}
 };
 const StageDefinition *current_stage = &stages[0];
@@ -31,4 +33,3 @@ u16 STAGE_exit_at(s32 x, s32 y, u16 width, u16 height)
     }
     return 0;
 }
-

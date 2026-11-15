@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<map version="1.10" tiledversion="1.11.2" orientation="orthogonal" renderorder="right-down" width="87" height="25" tilewidth="8" tileheight="8" infinite="0" nextlayerid="4" nextobjectid="101">
+<map version="1.10" tiledversion="1.11.2" orientation="orthogonal" renderorder="right-down" width="87" height="25" tilewidth="8" tileheight="8" infinite="0" nextlayerid="5" nextobjectid="108">
  <tileset firstgid="1" name="tileset" tilewidth="8" tileheight="8" tilecount="64" columns="8">
   <image source="tileset.png" width="64" height="64"/>
   <tile id="63" type="Checkpoint"/>
@@ -47,6 +47,43 @@
     <property name="exportPosition" type="bool" value="true"/>
     <property name="exportSize" type="bool" value="true"/>
     <property name="nextStage" type="int" value="1"/>
+   </properties>
+  </object>
+ </objectgroup>
+ <objectgroup id="4" name="Coins" color="#ffaa00">
+  <object id="101" name="Coin101" type="Coin" x="64" y="176" width="8" height="8">
+   <properties>
+    <property name="exportPosition" type="bool" value="true"/>
+   </properties>
+  </object>
+  <object id="102" name="Coin102" type="Coin" x="160" y="176" width="8" height="8">
+   <properties>
+    <property name="exportPosition" type="bool" value="true"/>
+   </properties>
+  </object>
+  <object id="103" name="Coin103" type="Coin" x="256" y="176" width="8" height="8">
+   <properties>
+    <property name="exportPosition" type="bool" value="true"/>
+   </properties>
+  </object>
+  <object id="104" name="Coin104" type="Coin" x="352" y="176" width="8" height="8">
+   <properties>
+    <property name="exportPosition" type="bool" value="true"/>
+   </properties>
+  </object>
+  <object id="105" name="Coin105" type="Coin" x="448" y="176" width="8" height="8">
+   <properties>
+    <property name="exportPosition" type="bool" value="true"/>
+   </properties>
+  </object>
+  <object id="106" name="Coin106" type="Coin" x="544" y="176" width="8" height="8">
+   <properties>
+    <property name="exportPosition" type="bool" value="true"/>
+   </properties>
+  </object>
+  <object id="107" name="Coin107" type="Coin" x="640" y="144" width="8" height="8">
+   <properties>
+    <property name="exportPosition" type="bool" value="true"/>
    </properties>
   </object>
  </objectgroup>

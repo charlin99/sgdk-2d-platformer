@@ -16,6 +16,7 @@
 #define SFX_WALK_ID     65
 #define SFX_HURT_ID     66
 #define SFX_CANNON_ID   67
+#define SFX_COIN_ID     68
 
 // IDs do tileset otimizado pelo rescomp (nao sao os GIDs do Tiled).
 // Ao editar tileset.png, confira a deduplicacao, inclusive de tiles espelhados.
@@ -26,8 +27,8 @@
 #define TILE_INDEX_GRASS_1 12
 #define TILE_INDEX_GRASS_2 13
 
-// Tile 63 no Tiled; o ID antigo 19 agora pertence a um bloco do cenario.
-#define TILE_INDEX_CHECKPOINT_SPAWN 24
+// Tile 63 no Tiled -> indice 26 apos deduplicacao; 24 e 25 sao cenario.
+#define TILE_INDEX_CHECKPOINT_SPAWN 26
 
 // Constantes de HUD
 #define HUD_TIMER 120
