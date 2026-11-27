@@ -5,6 +5,8 @@
 
 extern u16 camera_x;
 
+#define SLIME_DEATH_FRAMES 24
+
 Enemy enemies[MAX_ENEMIES];
 
 void ENEMY_init()
@@ -12,6 +14,7 @@ void ENEMY_init()
     for(int i = 0; i < MAX_ENEMIES; i++)
     {
         enemies[i].active = FALSE;
+        enemies[i].death_timer = 0;
         enemies[i].sprite = NULL;
     }
 }
@@ -35,6 +38,7 @@ void ENEMY_add(const SlimeSpawn* spawn)
             enemies[i].vel_x = enemies[i].speed;
             enemies[i].move_delay = spawn->moveDelay > 0 ? spawn->moveDelay : 1;
             enemies[i].move_timer = enemies[i].move_delay;
+            enemies[i].death_timer = 0;
 
             enemies[i].sprite = SPR_addSprite(&slime, enemies[i].x - camera_x, enemies[i].y + LEVEL_SCREEN_Y, TILE_ATTR(PAL0, TRUE, FALSE, TRUE));
             if (enemies[i].sprite == NULL) return;
@@ -51,6 +55,25 @@ void ENEMY_update_all()
     {
         if (enemies[i].active)
         {
+            if (enemies[i].death_timer > 0)
+            {
+                Enemy *enemy = &enemies[i];
+                enemy->death_timer--;
+                if (enemy->death_timer == 0)
+                {
+                    ENEMY_remove(i);
+                    continue;
+                }
+
+                // Shake around the original position; blink faster near the end.
+                s16 screen_x = enemy->x - camera_x;
+                s16 shake = (enemy->death_timer / 3) % 2 ? 1 : -1;
+                bool visible = screen_x >= -32 && screen_x <= SCREEN_WIDTH &&
+                               (enemy->death_timer > 16 || (enemy->death_timer / 2) % 2);
+                SPR_setVisibility(enemy->sprite, visible ? VISIBLE : HIDDEN);
+                SPR_setPosition(enemy->sprite, screen_x + shake, enemy->y + LEVEL_SCREEN_Y);
+                continue;
+            }
             enemies[i].move_timer--;
 
             if (enemies[i].move_timer <= 0)
@@ -95,6 +118,7 @@ void ENEMY_clear()
         }
 
         enemies[i].active = FALSE;
+        enemies[i].death_timer = 0;
         enemies[i].sprite = NULL;
     }
 }
@@ -105,9 +129,17 @@ void ENEMY_set_animations_paused(bool paused)
     {
         if (enemies[i].active && enemies[i].sprite != NULL)
         {
-            SPR_setAutoAnimation(enemies[i].sprite, !paused);
+            SPR_setAutoAnimation(enemies[i].sprite, !paused && enemies[i].death_timer == 0);
         }
     }
+}
+
+void ENEMY_die(u16 index)
+{
+    if (index >= MAX_ENEMIES || !enemies[index].active || enemies[index].death_timer > 0) return;
+
+    enemies[index].death_timer = SLIME_DEATH_FRAMES;
+    SPR_setAutoAnimation(enemies[index].sprite, FALSE);
 }
 
 void ENEMY_remove(u16 index)
@@ -115,6 +147,7 @@ void ENEMY_remove(u16 index)
     if (index < MAX_ENEMIES && enemies[index].active)
     {
         enemies[index].active = FALSE;
+        enemies[index].death_timer = 0;
         if (enemies[index].sprite != NULL)
         {
             SPR_releaseSprite(enemies[index].sprite);

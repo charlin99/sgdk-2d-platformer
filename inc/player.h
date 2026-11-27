@@ -7,11 +7,15 @@
 #define PLAYER_WIDTH        16
 #define PLAYER_HEIGHT       16
 #define PLAYER_H_SPEED      1           // Pixels por frame
-#define PLAYER_RUN_SPEED    2
+#define PLAYER_RUN_SPEED    FIX16(1.75) // Pixels por frame, em media
 #define PLAYER_JUMP_FORCE   FIX16(-3.0)
+// Early release: about 24 px of rise instead of 32 px (one 8 px tile less).
+#define PLAYER_JUMP_RELEASE_GRAVITY FIX16(0.24)
 #define GRAVITY             FIX16(0.2)
-#define MAX_FALL_SPEED      FIX16(6.0)
-#define PLAYER_JUMP_COUNT   2
+#define PLAYER_APEX_GRAVITY FIX16(0.1)
+#define PLAYER_APEX_SPEED   FIX16(0.5)
+#define MAX_FALL_SPEED      FIX16(5.0)
+#define PLAYER_JUMP_COUNT   1
 
 // Field order matches player_spawns in resources.res.
 typedef struct
@@ -21,8 +25,6 @@ typedef struct
 } PlayerSpawn;
 
 // --- Constantes de Áudio ---
-#define SFX_JUMP_ID     64
-#define SFX_WALK_ID     65
 
 // --- Variáveis Globais (Expostas para outros arquivos) ---
 extern Sprite *player;
@@ -32,9 +34,9 @@ extern fix16 player_vy;
 extern bool player_on_ground;
 extern u8 player_jumps;
 extern u16 player_current_anim;
-extern u8 walk_sfx_timer;
 extern u8 player_hurt_timer;
 extern u8 player_invincible_timer;
+#define PLAYER_STARTING_LIVES 3
 extern u8 player_lives;
 extern u8 player_health;
 extern u16 player_spawn_x;

@@ -1,4 +1,6 @@
 out/
-src/boot/
+/res/*.rs
+src/boot/*
+!src/boot/rom_head.c
 .vscode/
 tmp/

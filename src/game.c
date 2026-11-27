@@ -1,4 +1,5 @@
 #include "stage.h"
+#include "psg_sfx.h"
 #include "game.h"
 #include "player.h"
 #include "enemy.h"
@@ -7,9 +8,14 @@
 #include "cannon.h"
 #include "checkpoint.h"
 #include "coin.h"
+#include "extra_life.h"
 
 #define PAUSE_TEXT_X 17
 #define PAUSE_TEXT_Y 14
+#define TITLE_PROMPT "Press Start"
+#define TITLE_PROMPT_X 15
+#define TITLE_PROMPT_Y 19
+#define TITLE_PROMPT_LENGTH 11
 #define SPLASH_DISPLAY_FRAMES 120
 #define SPLASH_FADE_FRAMES 30
 #define SPLASH_X 4
@@ -21,6 +27,12 @@
 #define STAGE_MESSAGE_SECONDS 2
 #define STAGE_TIME_SCORE_PER_SECOND 2
 #define STAGE_TIME_BONUS_TICKS_PER_SECOND 30
+
+static void game_vblank(void)
+{
+    PSGSFX_update();
+    SYS_doVBlankProcess();
+}
 
 static GameState currentState;
 Map *bga;
@@ -38,6 +50,18 @@ static u16 life_screen_timer = 0;
 static bool is_paused = FALSE;
 static u16 splash_timer = 0;
 static u16 credits_timer = 0;
+static u16 title_blink_timer = 0;
+static bool start_held;
+
+static bool start_pressed(void)
+{
+    bool held = (JOY_readJoypad(JOY_1) & BUTTON_START) != 0;
+    bool pressed = held && !start_held;
+    start_held = held;
+    return pressed;
+}
+
+static bool title_prompt_visible = TRUE;
 
 extern Enemy enemies[MAX_ENEMIES];
 
@@ -47,6 +71,7 @@ static void splash_init();
 static void splash_update();
 static void credits_init();
 static void credits_update();
+static void advance_intro(u16 next_screen);
 static void gameplay_init();
 static void gameplay_update();
 static void gameplay_handle_joy(u16 joy, u16 changed, u16 state);
@@ -62,14 +87,26 @@ static u16 rejected_exit = 0;
 // Reset invalidates all sprite pointers together; only bullets release individually.
 static void clear_stage_sprites()
 {
+    PSGSFX_stop_all();
     CANNON_clear();
     ENEMY_init();
     PLAYER_clear_sprite();
     CHECKPOINT_clear_sprites();
     COIN_clear_sprites();
+    EXTRA_LIFE_clear_sprites();
     hud_life_icon_sprite = NULL;
     SPR_reset();
 }
+static void play_stage_music(void)
+{
+    switch (current_stage->id)
+    {
+        case 1: XGM_startPlay(music_stage1); break;
+        case 3: XGM_startPlay(music_stage3); break;
+        default: XGM_startPlay(music_stage2); break;
+    }
+}
+
 static void load_stage(u16 id)
 {
     const StageDefinition *destination = STAGE_find(id);
@@ -91,14 +128,14 @@ static void load_stage(u16 id)
     {
         SPR_update();
     }
-    SYS_doVBlankProcess();
+    game_vblank();
     VDP_setEnable(TRUE);
 }
 
 static void hold_stage_message(u16 frames)
 {
     // No gameplay or SPR_update here: physics, timer and sprite animations freeze.
-    while (frames--) SYS_doVBlankProcess();
+    while (frames--) game_vblank();
 }
 
 static void tally_stage_time_bonus(u16 frames_per_second)
@@ -115,9 +152,10 @@ static void tally_stage_time_bonus(u16 frames_per_second)
             tick_accumulator -= frames_per_second;
             game_time_seconds--;
             score += STAGE_TIME_SCORE_PER_SECOND;
+            PSGSFX_play(PSG_SFX_SCORE_TICK);
             GAME_update_hud();
         }
-        SYS_doVBlankProcess();
+        game_vblank();
     }
 }
 
@@ -130,8 +168,11 @@ static void transition_stage()
 
     currentState = STATE_STAGE_TRANSITION;
     JOY_setEventHandler(NULL);
+    PSGSFX_stop_all();
+    XGM_stopPlay();
     XGM_stopPlayPCM(SOUND_PCM_CH2);
     XGM_stopPlayPCM(SOUND_PCM_CH3);
+    XGM_stopPlayPCM(SOUND_PCM_CH4);
 
     // Commit the last gameplay frame once, then keep even sprite animations still.
     SPR_update();
@@ -139,6 +180,7 @@ static void transition_stage()
     {
         // BG_B has no camera scroll; priority keeps the text above the map.
         VDP_drawTextEx(BG_B, "LEVEL CLEAR!", TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), 14, 13, DMA);
+        PSGSFX_play(PSG_SFX_VICTORY);
         hold_stage_message(frames_per_second / 2);
         tally_stage_time_bonus(frames_per_second);
         hold_stage_message(frames_per_second * STAGE_MESSAGE_SECONDS);
@@ -159,10 +201,28 @@ static void transition_stage()
     // Dedicated white text on black, independent of gameplay palette colors.
     PAL_setPalette(PAL0, palette_black, CPU);
     PAL_setColor(15, RGB24_TO_VDPCOLOR(0xFFFFFF));
+    if (destination == STAGE_EXIT_VICTORY)
+    {
+        char score_text[24];
+        const u16 attr = TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX);
+        MAP_release(bga);
+        bga = NULL;
+        pending_stage = 0;
+        currentState = STATE_VICTORY;
+        sprintf(score_text, "FINAL SCORE: %u", (unsigned int)score);
+        VDP_drawTextEx(BG_B, "YOU WIN!", attr, 16, 9, DMA);
+        VDP_drawTextEx(BG_B, score_text, attr, (40 - strlen(score_text)) / 2, 13, DMA);
+        VDP_drawTextEx(BG_B, "PRESS START FOR MENU", attr, 10, 19, DMA);
+        game_vblank();
+        VDP_setEnable(TRUE);
+        PSGSFX_play(PSG_SFX_FINALE);
+        start_held = (JOY_readJoypad(JOY_1) & BUTTON_START) != 0;
+        return;
+    }
     sprintf(level_text, "LEVEL %d", destination);
     VDP_drawTextEx(BG_B, level_text, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), (40 - strlen(level_text)) / 2, 12, DMA);
     VDP_drawTextEx(BG_B, "START!", TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), 17, 14, DMA);
-    SYS_doVBlankProcess();
+    game_vblank();
     VDP_setEnable(TRUE);
     hold_stage_message(frames_per_second * STAGE_MESSAGE_SECONDS);
 
@@ -181,6 +241,11 @@ static void check_stage_exit()
     if (!index) { rejected_exit = 0; return; }
     if (index == rejected_exit || pending_stage) return;
     const StageExit *exit = current_stage->exits[index - 1];
+    if (exit->nextStage == STAGE_EXIT_VICTORY)
+    {
+        pending_stage = STAGE_EXIT_VICTORY;
+        return;
+    }
     const StageDefinition *destination = STAGE_find(exit->nextStage);
     if (destination == NULL || destination == current_stage || destination->cannon_count > STAGE_MAX_CANNONS) {
         rejected_exit = index;
@@ -192,6 +257,9 @@ static void check_stage_exit()
 
 static void goToGameplay()
 {
+    XGM_stopPlay();
+    score = 0;
+    player_lives = PLAYER_STARTING_LIVES;
     pending_stage = STAGE_INITIAL_ID;
     transition_stage();
 }
@@ -200,16 +268,32 @@ static void title_init()
 {
     JOY_setEventHandler(NULL);
     VDP_drawImageEx(BG_A, &title_screen, TILE_ATTR(PAL0, FALSE, FALSE, FALSE), 0, 0, FALSE, TRUE);
+    VDP_setTextPlane(BG_A);
+    VDP_setTextPalette(PAL0);
+    title_blink_timer = 0;
+    title_prompt_visible = TRUE;
+    VDP_drawText(TITLE_PROMPT, TITLE_PROMPT_X, TITLE_PROMPT_Y);
+    XGM_startPlay(music_title);
     PAL_fadeIn(0, 15, game_palette.data, SPLASH_FADE_FRAMES, FALSE);
 }
 
 static void title_update()
 {
-    u16 value = JOY_readJoypad(JOY_1);
-
-    if (value & BUTTON_START)
+    if (start_pressed())
     {
         goToGameplay();
+        return;
+    }
+
+    // Half a second per visible/hidden phase on both PAL and NTSC.
+    if (++title_blink_timer >= (SYS_isPAL() ? 25 : 30))
+    {
+        title_blink_timer = 0;
+        title_prompt_visible = !title_prompt_visible;
+        if (title_prompt_visible)
+            VDP_drawText(TITLE_PROMPT, TITLE_PROMPT_X, TITLE_PROMPT_Y);
+        else
+            VDP_clearText(TITLE_PROMPT_X, TITLE_PROMPT_Y, TITLE_PROMPT_LENGTH);
     }
 }
 
@@ -223,9 +307,8 @@ static void gameplay_init()
     PAL_setPalette(PAL0, game_palette.data, DMA);
     // Load the exact tileset used to compile the TMX map (same tile order).
     VDP_loadTileSet(current_stage->tileset, TILE_USER_INDEX, CPU);
-    // Only the checkpoint tile is a marker; enemies use TMX objects.
-    // Tile 9 is terrain and must keep both its graphics and collision.
-    VDP_fillTileData(0, TILE_USER_INDEX + TILE_INDEX_CHECKPOINT_SPAWN, 1, TRUE);
+    // Checkpoints use TMX objects; no graphics tile needs to be erased.
+    // Rescomp deduplicates tiles, so fixed graphics indices change with the art.
 
     bga = MAP_create(current_stage->map, BG_A, TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, TILE_USER_INDEX));
 
@@ -241,23 +324,22 @@ static void gameplay_init()
     MAP_scrollToEx(bga, camera_x, 0, TRUE);
     VDP_setVerticalScrollVSync(BG_A, -LEVEL_SCREEN_Y);
     
-    XGM_setPCM(SFX_JUMP_ID, sfx_jump, sizeof(sfx_jump));
-    XGM_setPCM(SFX_WALK_ID, sfx_walk, sizeof(sfx_walk));
-    XGM_setPCM(SFX_HURT_ID, sfx_hurt, sizeof(sfx_hurt));
     XGM_setPCM(SFX_CANNON_ID, sfx_cannon, sizeof(sfx_cannon));
-    XGM_setPCM(SFX_COIN_ID, sfx_coin, sizeof(sfx_coin));
 
     PLAYER_init();
     CANNON_init();
     CHECKPOINT_init();
     COIN_init();
+    EXTRA_LIFE_init();
 
-    SYS_doVBlankProcess();
+    game_vblank();
 
     ENEMY_populate_from_map();
 
     hud_init();
     GAME_update_hud();
+
+    play_stage_music();
 
     JOY_setEventHandler(gameplay_handle_joy);
 }
@@ -285,6 +367,7 @@ void gameplay_update()
 
     CHECKPOINT_update();
     COIN_update();
+    EXTRA_LIFE_update();
 
     PLAYER_update_anim();
 
@@ -342,8 +425,7 @@ static void splash_update()
         PAL_fadeOut(0, 15, SPLASH_FADE_FRAMES, FALSE);
         VDP_clearPlane(BG_A, TRUE);
         VDP_clearPlane(BG_B, TRUE);
-        currentState = STATE_CREDITS;
-        credits_init();
+        advance_intro(1);
     }
 }
 
@@ -368,8 +450,7 @@ static void credits_update()
         PAL_fadeOut(0, 15, SPLASH_FADE_FRAMES, FALSE);
         VDP_clearPlane(BG_A, TRUE);
         VDP_clearPlane(BG_B, TRUE);
-        currentState = STATE_TITLE;
-        title_init();
+        advance_intro(2);
     }
 }
 
@@ -380,15 +461,21 @@ void gameplay_handle_joy(u16 joy, u16 changed, u16 state)
     if (changed & state & BUTTON_START)
     {
         is_paused = !is_paused;
+        if (is_paused) PSGSFX_stop_all();
         PLAYER_set_animation_paused(is_paused);
         ENEMY_set_animations_paused(is_paused);
 
         if (is_paused)
         {
+            XGM_pausePlay();
+            XGM_stopPlayPCM(SOUND_PCM_CH3);
+            PSGSFX_play(PSG_SFX_PAUSE);
             VDP_drawTextEx(BG_B, "PAUSE", TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), PAUSE_TEXT_X, PAUSE_TEXT_Y, DMA);
         }
         else
         {
+            PSGSFX_stop_all();
+            XGM_resumePlay();
             VDP_drawTextEx(BG_B, "     ", TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), PAUSE_TEXT_X, PAUSE_TEXT_Y, DMA);
         }
         return;
@@ -400,10 +487,34 @@ void gameplay_handle_joy(u16 joy, u16 changed, u16 state)
     }
 }
 
+/* 0: splash, 1: developer credits, 2: menu, 3: gameplay. */
+static void advance_intro(u16 next_screen)
+{
+    if (next_screen <= 0 && !CONFIG_SKIP_SPLASH)
+    {
+        currentState = STATE_SPLASH;
+        splash_init();
+    }
+    else if (next_screen <= 1 && !CONFIG_SKIP_LOGO)
+    {
+        currentState = STATE_CREDITS;
+        credits_init();
+    }
+    else if (next_screen <= 2 && !CONFIG_SKIP_MENU)
+    {
+        currentState = STATE_TITLE;
+        title_init();
+    }
+    else
+    {
+        currentState = STATE_TITLE;
+        goToGameplay();
+    }
+}
+
 void GAME_start()
 {
-    currentState = STATE_SPLASH;
-    splash_init();
+    advance_intro(0);
 
     while(1)
     {
@@ -428,6 +539,16 @@ void GAME_start()
                 if (pending_stage && currentState == STATE_PLAYING && !is_in_life_screen) transition_stage();
                 break;
 
+            case STATE_VICTORY:
+                if (start_pressed())
+                {
+                    PSGSFX_stop_all();
+                    VDP_clearPlane(BG_B, TRUE);
+                    currentState = STATE_TITLE;
+                    title_init();
+                }
+                break;
+
             case STATE_GAMEOVER:
                 gameover_update();
                 break;
@@ -441,7 +562,7 @@ void GAME_start()
         SPR_update();
     }
     
-    SYS_doVBlankProcess();
+    game_vblank();
     }
 
 }
@@ -487,6 +608,7 @@ static void check_room_transition()
             SPR_setPosition(player, player_x - camera_x, player_y + LEVEL_SCREEN_Y);
             CHECKPOINT_update_sprites();
             COIN_update_sprites();
+            EXTRA_LIFE_update_sprites();
 
             for(int i = 0; i < MAX_ENEMIES; i++) {
                 if (enemies[i].active) {
@@ -495,7 +617,7 @@ static void check_room_transition()
             }
 
             SPR_update();
-            SYS_doVBlankProcess();
+            game_vblank();
         }
 
         if (player_x >= target_x + SCREEN_WIDTH) player_x = target_x + SCREEN_WIDTH - 16;
@@ -515,7 +637,7 @@ static void check_enemy_collisions()
 
     for (int i = 0; i < MAX_ENEMIES; i++)
     {
-        if (enemies[i].active)
+        if (enemies[i].active && enemies[i].death_timer == 0)
         {
             u16 e_left = enemies[i].x + 2;
             u16 e_right = enemies[i].x + 14;
@@ -528,7 +650,8 @@ static void check_enemy_collisions()
 
                 if (!player_on_ground && (player_vy > FIX16(0)) && (p_bottom <= e_middle_y + 4))
                 {
-                    ENEMY_remove(i);
+                    ENEMY_die(i);
+                    PSGSFX_play(PSG_SFX_SQUISH);
                     
                     player_vy = FIX16(-2.5); 
                     player_jumps = 1;
@@ -558,6 +681,7 @@ static void check_enemy_collisions()
 
 void GAME_trigger_gameover()
 {
+    XGM_stopPlay();
     JOY_setEventHandler(NULL);
     VDP_setWindowOff();
 
@@ -585,13 +709,19 @@ void GAME_trigger_gameover()
     VDP_clearTextArea(0, 0, 64, 32);
 
     gameover_init();
+    PSGSFX_play(PSG_SFX_DEATH);
 }
 
 static void gameover_init()
 {
+    char final_score_text[16];
     PAL_setPalette(PAL0, game_palette.data, DMA);
     
     VDP_drawImageEx(BG_A, &game_over_screen, TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, TILE_USER_INDEX), 0, 0, FALSE, TRUE);
+    sprintf(final_score_text, "SCORE: %d", score);
+    VDP_drawTextEx(BG_B, final_score_text,
+                   TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX),
+                   (40 - strlen(final_score_text)) / 2, 21, DMA);
 }
 
 static void gameover_update()
@@ -617,15 +747,16 @@ void GAME_update_hud()
 {
     char tempo_texto[12];
     char score_texto[16];
-    char stage_text[12];
+    char lives_text[12];
 
     // Ten tiles (columns 29..38), leaving the HUD's right border at 39 intact.
     sprintf(tempo_texto, "TIMER: %3d", game_time_seconds);
     sprintf(score_texto, "SCORE: %d", score);
-    sprintf(stage_text, "FASE: %d", current_stage->id);
+    // Fixed width clears the old digits when the life count decreases.
+    sprintf(lives_text, "LIVES: %3d", player_lives);
 
     VDP_drawTextEx(WINDOW, score_texto, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), 1, 1, DMA);
-    VDP_drawTextEx(WINDOW, stage_text, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), 18, 1, DMA);
+    VDP_drawTextEx(WINDOW, lives_text, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), 16, 1, DMA);
     VDP_drawTextEx(WINDOW, tempo_texto, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), 29, 1, DMA);
 }
 
@@ -633,6 +764,8 @@ void GAME_show_life_screen()
 {
     if (is_in_life_screen || currentState != STATE_PLAYING) return;
 
+    XGM_stopPlay();
+    XGM_stopPlayPCM(SOUND_PCM_CH3);
     is_in_life_screen = TRUE;
     VDP_setWindowOff();
     is_paused = FALSE;
@@ -657,6 +790,7 @@ void GAME_show_life_screen()
     sprintf(str, "X  %d", player_lives);
     VDP_drawTextEx(BG_B, str, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, TILE_SYSTEM_INDEX), 18, 13, DMA);
 
+    PSGSFX_play(PSG_SFX_DEATH);
     SPR_update();
 }
 
@@ -675,7 +809,7 @@ static void respawn_player()
     VDP_clearPlane(BG_B, TRUE);
     VDP_clearPlane(BG_A, TRUE);
     SPR_update();
-    SYS_doVBlankProcess();
+    game_vblank();
 
     hud_life_icon_sprite = NULL;
     SPR_reset();
@@ -693,9 +827,11 @@ static void respawn_player()
     CANNON_init();
     CHECKPOINT_update_sprites();
     COIN_update_sprites();
+    EXTRA_LIFE_update_sprites();
     hud_init();
     GAME_update_hud();
 
     is_in_life_screen = FALSE;
+    play_stage_music();
     JOY_setEventHandler(gameplay_handle_joy);
 }

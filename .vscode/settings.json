@@ -1,4 +1,5 @@
 { 
+    "editor.wordWrap": "off",
     "terminal.integrated.defaultProfile.windows": "Command Prompt",
     "C_Cpp.default.includePath": ["\\inc",
     "\\res",

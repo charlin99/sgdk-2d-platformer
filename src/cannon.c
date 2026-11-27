@@ -71,7 +71,7 @@ static void spawn_bullet(const CannonSpawn *cannon)
             bullets[i].vel_x = dx * component_speed;
             bullets[i].vel_y = dy * component_speed;
             bullets[i].active = TRUE;
-            XGM_startPlayPCM(SFX_CANNON_ID, 15, SOUND_PCM_CH2);
+            XGM_startPlayPCM(SFX_CANNON_ID, 8, SOUND_PCM_CH3);
             return;
         }
     }

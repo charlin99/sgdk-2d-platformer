@@ -1,4 +1,5 @@
 #include "coin.h"
+#include "psg_sfx.h"
 #include "stage.h"
 #include "game.h"
 #include "player.h"
@@ -12,6 +13,7 @@ extern u16 score;
 
 void COIN_clear_sprites(void)
 {
+
     // Called before SPR_reset; keep collection state through death.
     for (u16 i = 0; i < coin_count; i++) coins[i].sprite = NULL;
 }
@@ -56,6 +58,7 @@ void COIN_init(void)
 
 void COIN_update(void)
 {
+
     bool changed = FALSE;
     for (u16 i = 0; i < coin_count; i++)
     {
@@ -72,7 +75,7 @@ void COIN_update(void)
     COIN_update_sprites();
     if (changed)
     {
-        XGM_startPlayPCM(SFX_COIN_ID, 15, SOUND_PCM_CH3);
+        PSGSFX_play(PSG_SFX_COIN);
         GAME_update_hud();
     }
 }

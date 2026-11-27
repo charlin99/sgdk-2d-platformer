@@ -1,6 +1,7 @@
 #include "stage.h"
 #include <genesis.h>
 #include "checkpoint.h"
+#include "psg_sfx.h"
 #include "game.h"
 #include "player.h"
 #include "resources.h"
@@ -11,6 +12,8 @@
 #define MAX_CHECKPOINTS 8
 #define CHECKPOINT_FLAG_WIDTH 8
 #define CHECKPOINT_FLAG_HEIGHT 10
+#define CHECKPOINT_WAVE_FRAMES 48
+#define CHECKPOINT_BLINK_STEP 6
 
 typedef struct
 {
@@ -20,6 +23,7 @@ typedef struct
     s16 spawn_y;
     bool spawn_is_safe;
     bool collected;
+    u8 wave_timer;
     Sprite *sprite;
 } Checkpoint;
 
@@ -28,14 +32,30 @@ static u8 checkpoint_count = 0;
 
 static bool spawn_position_is_safe(u16 spawn_x, u16 spawn_y);
 
+static const SpriteDefinition *checkpoint_definition(const Checkpoint *checkpoint)
+{
+    // Alternate only the cloth; the mast stays visible throughout the blink.
+    bool show_flag = !checkpoint->collected ||
+                     (checkpoint->wave_timer > 0 &&
+                      (checkpoint->wave_timer / CHECKPOINT_BLINK_STEP) % 2 == 0);
+    return show_flag ? &checkpoint_flag : &checkpoint_pole;
+}
+
+static void position_checkpoint_sprite(Checkpoint *checkpoint)
+{
+    SPR_setPosition(checkpoint->sprite, checkpoint->x - 8 - camera_x,
+                    checkpoint->floor_y - PLAYER_HEIGHT + LEVEL_SCREEN_Y);
+}
+
 static void create_checkpoint_sprite(u8 index)
 {
     Checkpoint *checkpoint = &checkpoints[index];
-    const SpriteDefinition *definition = checkpoint->collected ? &checkpoint_pole : &checkpoint_flag;
+    const SpriteDefinition *definition = checkpoint_definition(checkpoint);
     s16 screen_x = checkpoint->x - 8 - camera_x;
     s16 screen_y = checkpoint->floor_y - PLAYER_HEIGHT + LEVEL_SCREEN_Y;
 
     checkpoint->sprite = SPR_addSprite(definition, screen_x, screen_y, TILE_ATTR(PAL0, TRUE, FALSE, FALSE));
+    if (checkpoint->sprite != NULL) position_checkpoint_sprite(checkpoint);
 }
 
 void CHECKPOINT_init()
@@ -55,6 +75,7 @@ void CHECKPOINT_init()
         checkpoint->spawn_x = spawn->spawnX < 0 ? spawn->x - 8 : spawn->spawnX;
         checkpoint->spawn_y = spawn->spawnY < 0 ? spawn->y : spawn->spawnY;
         checkpoint->collected = FALSE;
+        checkpoint->wave_timer = 0;
         checkpoint->sprite = NULL;
     }
 
@@ -92,7 +113,7 @@ void CHECKPOINT_update_sprites()
         }
         else
         {
-            SPR_setPosition(checkpoint->sprite, checkpoint->x - 8 - camera_x, checkpoint->floor_y - PLAYER_HEIGHT + LEVEL_SCREEN_Y);
+            position_checkpoint_sprite(checkpoint);
         }
     }
 }
@@ -168,12 +189,27 @@ static bool player_touches_flag(const Checkpoint *checkpoint)
 
 void CHECKPOINT_update()
 {
+    // Advance only during gameplay, not when room transitions reposition sprites.
+    for (u8 i = 0; i < checkpoint_count; i++)
+    {
+        Checkpoint *checkpoint = &checkpoints[i];
+        if (checkpoint->wave_timer > 0)
+        {
+            const SpriteDefinition *previous = checkpoint_definition(checkpoint);
+            checkpoint->wave_timer--;
+            const SpriteDefinition *next = checkpoint_definition(checkpoint);
+            if (next != previous && checkpoint->sprite != NULL)
+            {
+                SPR_setDefinition(checkpoint->sprite, next);
+            }
+        }
+    }
     CHECKPOINT_update_sprites();
 
     for (u8 i = 0; i < checkpoint_count; i++)
     {
         Checkpoint *checkpoint = &checkpoints[i];
-        // Collected flags stay consumed, including after changing rooms or dying.
+        // Collected flags cannot activate again after changing rooms or dying.
         if (checkpoint->collected) continue;
         if (!player_touches_flag(checkpoint)) continue;
 
@@ -182,15 +218,17 @@ void CHECKPOINT_update()
         if (!checkpoint->spawn_is_safe) continue;
 
         checkpoint->collected = TRUE;
+        checkpoint->wave_timer = CHECKPOINT_WAVE_FRAMES;
+        PSGSFX_play(PSG_SFX_CHECKPOINT);
         player_spawn_x = spawn_x;
         player_spawn_y = spawn_y;
         player_health = 2;
         player_current_anim = (u16)-1;
 
-        // Keep the sprite and permanently switch this flag to its collected state.
+        // Blink the stationary flag before removal; the mast remains visible.
         if (checkpoint->sprite != NULL)
         {
-            SPR_setDefinition(checkpoint->sprite, &checkpoint_pole);
+            position_checkpoint_sprite(checkpoint);
         }
         PLAYER_update_anim();
         return;

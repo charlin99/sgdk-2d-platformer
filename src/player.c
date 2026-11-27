@@ -1,4 +1,5 @@
 #include "stage.h"
+#include "psg_sfx.h"
 #include "resources_def.h"
 #include "player.h"
 #include <resources.h>
@@ -11,16 +12,20 @@ fix16 player_vy = FIX16(0);
 bool player_on_ground = FALSE;
 u8 player_jumps = 0;
 u16 player_current_anim = -1;
-u8 walk_sfx_timer = 0;
 u8 player_hurt_timer = 0;
 u8 player_invincible_timer = 0;
 
-u8 player_lives = 3;
+u8 player_lives = PLAYER_STARTING_LIVES;
 u8 player_health = 2;
 u16 player_spawn_x = 0;
 u16 player_spawn_y = 0;
 
+static bool jump_active = FALSE;
+static bool jump_released = FALSE;
 static s8 knockback_direction = 0;
+static fix16 run_remainder = 0;
+
+static u8 walk_sfx_timer = 0;
 
 // --- Funções do Jogador ---
 void PLAYER_init()
@@ -35,13 +40,15 @@ void PLAYER_reset_at_spawn()
     player_y = player_spawn_y;
     player_vy = FIX16(0);
     player_jumps = 0;
+    jump_active = FALSE;
+    jump_released = FALSE;
     player_hurt_timer = 0;
     player_invincible_timer = 0;
     player_on_ground = FALSE;
     player_health = 2;
     player_current_anim = (u16) -1;
-    walk_sfx_timer = 0;
     knockback_direction = 0;
+    run_remainder = 0;
 }
 
 bool PLAYER_set_initial_spawn()
@@ -72,68 +79,75 @@ bool PLAYER_set_initial_spawn()
 
 void PLAYER_clear_sprite()
 {
+    walk_sfx_timer = 0;
     player = NULL;
+}
+
+/* Collision is exported from Tiled; graphics optimization cannot change it. */
+static u8 collision_at(u16 x, u16 y)
+{
+    const CollisionMap *map = current_stage->collision;
+    u16 tx = x / 8, ty = y / 8;
+    if (tx >= map->width || ty >= map->height) return COLLISION_NONE;
+    return map->cells[(u32)ty * map->width + tx];
 }
 
 bool is_hard_solid_at(u16 x, u16 y)
 {
     if (x >= current_stage->width) return TRUE;
     if (y >= LEVEL_VIEW_HEIGHT) return FALSE;
-
-    u16 tile = MAP_getTile(bga, x / 8, y / 8) & TILE_INDEX_MASK;
-    return (tile >= 1 && tile != TILE_INDEX_PLATFORM && tile != TILE_INDEX_SPIKE_FLOOR && tile != TILE_INDEX_SPIKE_WALL && tile != TILE_INDEX_SPIKE_CEILING && tile != TILE_INDEX_CHECKPOINT_SPAWN && tile != TILE_INDEX_GRASS_1 && tile != TILE_INDEX_GRASS_2);
+    return collision_at(x, y) == COLLISION_SOLID;
 }
 
 bool is_platform_at(u16 x, u16 y)
 {
     if (y >= LEVEL_VIEW_HEIGHT) return FALSE;
-
-    u16 tile = MAP_getTile(bga, x / 8, y / 8) & TILE_INDEX_MASK;
-    return (tile == TILE_INDEX_PLATFORM);
+    return collision_at(x, y) == COLLISION_ONE_WAY;
 }
 
 bool is_spike_at(u16 x, u16 y)
 {
     if (y >= LEVEL_VIEW_HEIGHT) return FALSE;
-
-    u16 tile = MAP_getTile(bga, x / 8, y / 8) & TILE_INDEX_MASK;
-
-    return (tile == TILE_INDEX_SPIKE_FLOOR || 
-            tile == TILE_INDEX_SPIKE_WALL  || 
-            tile == TILE_INDEX_SPIKE_CEILING);
+    u8 kind = collision_at(x, y);
+    return kind == COLLISION_SPIKE_FLOOR || kind == COLLISION_SPIKE_WALL || kind == COLLISION_SPIKE_CEILING;
 }
 
 bool is_spike_floor_at(u16 x, u16 y)
 {
-    if (y >= LEVEL_VIEW_HEIGHT) return FALSE;
-
-    u16 tile = MAP_getTile(bga, x / 8, y / 8) & TILE_INDEX_MASK;
-    return (tile == TILE_INDEX_SPIKE_FLOOR);
+    return y < LEVEL_VIEW_HEIGHT && collision_at(x, y) == COLLISION_SPIKE_FLOOR;
 }
 
 bool is_spike_wall_at(u16 x, u16 y)
 {
-    if (y >= LEVEL_VIEW_HEIGHT) return FALSE;
-
-    u16 tile = MAP_getTile(bga, x / 8, y / 8) & TILE_INDEX_MASK;
-    return (tile == TILE_INDEX_SPIKE_WALL);
+    return y < LEVEL_VIEW_HEIGHT && collision_at(x, y) == COLLISION_SPIKE_WALL;
 }
 
 bool is_spike_ceiling_at(u16 x, u16 y)
 {
-    if (y >= LEVEL_VIEW_HEIGHT) return FALSE;
-
-    u16 tile = MAP_getTile(bga, x / 8, y / 8) & TILE_INDEX_MASK;
-    return (tile == TILE_INDEX_SPIKE_CEILING);
+    return y < LEVEL_VIEW_HEIGHT && collision_at(x, y) == COLLISION_SPIKE_CEILING;
 }
 
 void PLAYER_handle_input()
 {
-    if (player_hurt_timer > 0) return;
+    if (player_hurt_timer > 0)
+    {
+        run_remainder = 0;
+        return;
+    }
 
     u16 value = JOY_readJoypad(JOY_1);
 
-    u16 h_speed = (value & BUTTON_A) ? PLAYER_RUN_SPEED : PLAYER_H_SPEED;
+    u16 h_speed = PLAYER_H_SPEED;
+    if ((value & BUTTON_A) && (value & (BUTTON_LEFT | BUTTON_RIGHT)))
+    {
+        run_remainder += PLAYER_RUN_SPEED;
+        h_speed = F16_toInt(run_remainder);
+        run_remainder -= FIX16(h_speed);
+    }
+    else
+    {
+        run_remainder = 0;
+    }
 
     u16 check_y_top = player_y + 2;
     u16 check_y_center = player_y + (PLAYER_HEIGHT / 2);
@@ -203,7 +217,20 @@ void PLAYER_update()
     }
     else
     {
-        player_vy += GRAVITY;
+        fix16 gravity = GRAVITY;
+        if (jump_active && !(JOY_readJoypad(JOY_1) & BUTTON_B))
+            jump_released = TRUE;
+        if (!player_on_ground && player_vy >= -PLAYER_APEX_SPEED)
+        {
+            // Suaviza o topo; na descida, a gravidade cresce ate o valor original.
+            gravity = PLAYER_APEX_GRAVITY;
+            if (player_vy > 0) gravity += player_vy / 4;
+            if (gravity > GRAVITY) gravity = GRAVITY;
+        }
+        // Releasing B increases gravity until the apex; re-pressing cannot undo it.
+        if (jump_active && jump_released && player_vy < 0)
+            gravity = PLAYER_JUMP_RELEASE_GRAVITY;
+        player_vy += gravity;
         if (player_vy > MAX_FALL_SPEED) player_vy = MAX_FALL_SPEED;
     }
 
@@ -270,6 +297,8 @@ void PLAYER_update()
             }
         }
     }
+
+    if (player_vy >= 0) jump_active = FALSE;
 
     // --- PASSO 3: VERIFICAÇÃO DE ESTADO ON_GROUND ---
     u16 feet_y_check = player_y + PLAYER_HEIGHT;
@@ -415,8 +444,10 @@ void PLAYER_try_jump()
 {
     if (player_jumps < PLAYER_JUMP_COUNT)
     {
-        XGM_startPlayPCM(SFX_JUMP_ID, 15, SOUND_PCM_CH2);
+        PSGSFX_play(PSG_SFX_JUMP);
         player_vy = PLAYER_JUMP_FORCE;
+        jump_active = TRUE;
+        jump_released = FALSE;
         player_on_ground = FALSE;
         player_jumps++;
     }
@@ -425,32 +456,26 @@ void PLAYER_try_jump()
 void PLAYER_update_anim()
 {
     u16 new_anim = player_current_anim;
-
-    if (walk_sfx_timer > 0)
-    {
-        walk_sfx_timer--;
-    }
+    if (walk_sfx_timer) walk_sfx_timer--;
 
     if (player_on_ground)
     {
         u16 value = JOY_readJoypad(JOY_1);
         if ((value & BUTTON_LEFT) || (value & BUTTON_RIGHT))
         {
+            if (walk_sfx_timer == 0 && player_hurt_timer == 0)
+            {
+                PSGSFX_play(PSG_SFX_STEP);
+                walk_sfx_timer = SYS_isPAL() ? 12 : 15;
+            }
             if (player_health == 2) new_anim = ANIM_WALK;
             else new_anim = ANIM_WALK_ALT;
 
-            if ((XGM_isPlayingPCM(SOUND_PCM_CH3) == 0)  && (walk_sfx_timer == 0))
-            {
-                XGM_startPlayPCM(SFX_WALK_ID, 10, SOUND_PCM_CH2);
-                
-                walk_sfx_timer = 30;
-            }
         }
         else
         {
             if (player_health == 2) new_anim = ANIM_IDLE;
             else new_anim = ANIM_IDLE_ALT;
-            XGM_stopPlayPCM(SOUND_PCM_CH3);
         }
     }
     else
@@ -476,6 +501,7 @@ void PLAYER_update_anim()
 
 void PLAYER_set_animation_paused(bool paused)
 {
+    if (paused) walk_sfx_timer = 0;
     if (player != NULL)
     {
         SPR_setAutoAnimation(player, !paused);
@@ -484,6 +510,9 @@ void PLAYER_set_animation_paused(bool paused)
 
 void PLAYER_handle_joy(u16 changed, u16 state)
 {
+    if (jump_active && (changed & BUTTON_B) && !(state & BUTTON_B))
+        jump_released = TRUE;
+
     if (changed & state & BUTTON_B)
     {
         if (state & BUTTON_DOWN)
@@ -513,11 +542,13 @@ void PLAYER_handle_joy(u16 changed, u16 state)
 
 void PLAYER_take_damage(s16 enemy_x)
 {
+    jump_active = FALSE;
+    walk_sfx_timer = 0;
     player_hurt_timer = 20;
     player_invincible_timer = 120;
     player_on_ground = FALSE;
 
-    XGM_startPlayPCM(SFX_HURT_ID, 15, SOUND_PCM_CH2);
+    PSGSFX_play(PSG_SFX_HURT);
 
     if (enemy_x == -999)
     {

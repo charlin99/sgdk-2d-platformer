@@ -16,6 +16,7 @@ typedef enum
     STATE_TITLE,
     STATE_PLAYING,
     STATE_STAGE_TRANSITION,
+    STATE_VICTORY,
     STATE_GAMEOVER
 } GameState;
 
